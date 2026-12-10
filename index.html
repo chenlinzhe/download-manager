@@ -134,24 +134,37 @@ select{max-width:210px}
 .search-status{color:var(--accent);font-size:13px;font-weight:500;min-width:0}
 .muted{color:var(--fg-faint)}
 .scan-bar{text-align:center;color:var(--fg-faint);font-size:13px;margin-bottom:10px;min-height:20px}
+.sort-bar{display:inline-flex;align-items:center;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2);padding:2px;gap:2px}
+.sort-label{font-size:12px;color:var(--fg-faint);padding:0 6px 0 8px;user-select:none;white-space:nowrap}
+.sort-tag{border:0;background:transparent;color:var(--fg-muted);font-size:12.5px;font-weight:500;padding:4px 9px;border-radius:4px;cursor:pointer;white-space:nowrap;line-height:1.2}
+.sort-tag:hover{color:var(--fg);background:var(--surface)}
+.sort-tag.on{background:var(--surface);color:var(--accent);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:auto;max-height:calc(100vh - 330px)}
-table{border-collapse:separate;border-spacing:0;width:100%;min-width:1280px}
-thead th{position:sticky;top:0;z-index:2;background:var(--surface-2);border-bottom:1px solid var(--border);text-align:left;padding:9px 12px;font-size:12px;font-weight:600;color:var(--fg-muted);white-space:nowrap}
-tbody td{border-bottom:1px solid var(--border);padding:10px 12px;vertical-align:top}
+table{table-layout:fixed;border-collapse:separate;border-spacing:0;width:100%}
+thead th{position:sticky;top:0;z-index:2;background:var(--surface-2);border-bottom:1px solid var(--border-strong);border-right:1px solid var(--border-strong);text-align:left;padding:9px 14px 9px 12px;font-size:12px;font-weight:600;color:var(--fg-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+thead th:last-child{border-right:0}
+tbody td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:10px 12px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;overflow:hidden}
+tbody td:last-child{border-right:0}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:var(--surface-2)}
-.name{font-weight:600;max-width:300px;word-break:break-all}
+.col-resizer{position:absolute;top:0;right:0;bottom:0;width:7px;cursor:col-resize;z-index:4;user-select:none;touch-action:none}
+.col-resizer::after{content:"";position:absolute;top:0;bottom:0;right:0;width:2px;background:transparent;transition:background .12s}
+.col-resizer:hover::after,.col-resizer.dragging::after{background:var(--accent)}
+body.col-resizing,body.col-resizing *{cursor:col-resize!important;user-select:none!important}
+.name{font-weight:600;word-break:break-all}
 .path{font-size:12px;color:var(--fg-faint);word-break:break-all}
 .path.open-path{display:block;border:0;padding:0;margin:2px 0;background:transparent;text-align:left;font-weight:400;border-radius:0;cursor:pointer}
 .path.open-path:hover{color:var(--accent);text-decoration:underline;background:transparent}
-.why{max-width:290px;color:var(--fg-muted);font-size:13px}
+.why{color:var(--fg-muted);font-size:13px}
 .new{color:var(--accent);font-weight:600;font-size:12px}
 .warn{color:var(--danger-fg)}
 .empty{text-align:center;padding:64px 20px;color:var(--fg-faint)}
 .sortable{cursor:pointer;user-select:none}
 .sortable:hover{color:var(--accent)}
-.sortable.asc::after{content:" \25B2"}
-.sortable.desc::after{content:" \25BC"}
+.sortable:not(.asc):not(.desc)::after{content:" \2195";opacity:.38;font-size:11px;font-weight:400}
+.sortable.asc,.sortable.desc{color:var(--accent)}
+.sortable.asc::after{content:" \25B2";font-size:10px}
+.sortable.desc::after{content:" \25BC";font-size:10px}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
 .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
 .badge.keep{background:var(--ok-bg);color:var(--ok-fg)}
@@ -159,7 +172,7 @@ tbody tr:hover td{background:var(--surface-2)}
 .badge.drop{background:var(--danger-bg);color:var(--danger-fg)}
 button.badge-x{border:0;background:transparent;color:inherit;padding:0 1px;font-size:11px;line-height:1;border-radius:50%;opacity:.55;font-weight:700}
 button.badge-x:hover{opacity:1;background:transparent;color:var(--danger-fg)}
-td.llm{min-width:300px;max-width:400px;cursor:default}
+td.llm{cursor:default}
 td.llm:hover{box-shadow:inset 0 0 0 1px var(--border)}
 td.llm:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .ai{padding:6px 8px;background:var(--accent-soft);border-radius:var(--radius-sm);color:var(--info-fg);font-size:13px}
@@ -305,6 +318,14 @@ button.mini{padding:2px 10px;font-size:12px;font-weight:500;line-height:1.7}
    <span id="searchStatus" class="search-status" aria-live="polite"></span>
   </div>
   <div class="group">
+   <div id="sortBar" class="sort-bar" role="group" aria-label="排序方式">
+    <span class="sort-label">排序</span>
+    <button type="button" class="sort-tag on" data-sort="modified" title="按最近修改时间排序（默认最近修改过的排最前，再次点击切换最新/最旧）">最近修改 ↓</button>
+    <button type="button" class="sort-tag" data-sort="size" title="按占用空间大小排序（再次点击切换从大到小/从小到大）">大小</button>
+    <button type="button" class="sort-tag" data-sort="name" title="按包名称排序（再次点击切换正序/倒序）">名称</button>
+    <button type="button" class="sort-tag" data-sort="score" title="按保留价值分排序（再次点击切换从高到低/从低到高）">价值分</button>
+    <button type="button" class="sort-tag" data-sort="rec" title="按清理建议排序（再次点击切换升序/降序）">建议</button>
+   </div>
    <select id="filter" title="按清理建议筛选：保留（手工）/ 建议保留 / 待确认 / 不用保住">
     <option value="">全部建议</option>
     <option>保留（手工）</option>
@@ -335,19 +356,31 @@ button.mini{padding:2px 10px;font-size:12px;font-weight:500;line-height:1.7}
   </div>
  </div>
  <div id="scanBar" class="scan-bar"></div>
- <div class="table-wrap">
-  <table>
+ <div class="table-wrap" id="tableWrap">
+  <table id="pkgTable">
+   <colgroup id="colGroup">
+    <col style="width:38px">
+    <col style="width:230px">
+    <col style="width:320px">
+    <col style="width:118px">
+    <col style="width:78px">
+    <col style="width:94px">
+    <col style="width:108px">
+    <col style="width:128px">
+    <col style="width:220px">
+    <col style="width:260px">
+   </colgroup>
    <thead><tr>
-    <th style="width:36px"><input type="checkbox" id="all" aria-label="全选"></th>
+    <th style="width:38px"><input type="checkbox" id="all" aria-label="全选"></th>
     <th class="sortable" data-sort="name">包 / 路径</th>
     <th class="sortable" data-sort="ai" title="AI 说明：勾选这一行后点工具栏的「AI 分析」，DeepSeek 一句话讲清这是什么包；没分析过显示「--」。双击这一格（键盘走到这里按 Enter 也行）可以直接改：框里那句「AI：…」是素材，留着保存＝接受它、并入你的话，删掉＝不要那部分，全删干净＝这一格空着、AI 不再写回来。你动过之后这一格就不再单独显示「AI：」。不点「AI 分析」就不会联网。">AI 说明：这是个什么包</th>
     <th class="sortable" data-sort="rec">建议</th>
     <th class="sortable" data-sort="score">价值分</th>
     <th class="sortable" data-sort="size" title="大小与文件数不含 node_modules、.git、venv 这类依赖与缓存目录（只按一个目录算，不逐个文件数），所以大项目也会很快扫完">大小</th>
-    <th class="sortable" data-sort="modified">时间</th>
-    <th>可重下性</th>
-    <th>注册 / 授权情况</th>
-    <th>判断依据</th>
+    <th class="sortable desc" data-sort="modified">时间</th>
+    <th class="sortable" data-sort="redownload">可重下性</th>
+    <th class="sortable" data-sort="registration">注册 / 授权情况</th>
+    <th class="sortable" data-sort="why">判断依据</th>
    </tr></thead>
    <tbody id="body"><tr><td colspan="10" class="empty">正在读取上次的扫描结果…（首次使用还没有结果，会在后台自动扫描；先看右上角设置里的「功能说明」也行，不用等）</td></tr></tbody>
   </table>
@@ -664,6 +697,6 @@ button.mini{padding:2px 10px;font-size:12px;font-weight:500;line-height:1.7}
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="ctxMenu" class="ctx-menu"></div>
-<script src="app.js?v=20260820-46"></script>
+<script src="app.js?v=20260820-47"></script>
 </body>
 </html>
