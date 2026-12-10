@@ -617,7 +617,7 @@ async function action(type){
  }catch(e){toast('操作失败：'+e.message,true)}
  finally{update()}
 }
-document.querySelectorAll('th.sortable').forEach(th=>th.onclick=()=>setSort(th.dataset.sort));el('settingsBtn').onclick=()=>openSettings(settingsPane||'model');el('smartSearch').onclick=smartSearch;el('settingsAnalyze').onclick=analyzeNow;el('q').oninput=()=>{searchVersion++;naturalPaths=null;el('searchStatus').textContent='';el('smartSearch').disabled=false;el('smartSearch').classList.remove('searching');el('smartSearch').textContent='智能搜索';render()};el('q').onkeydown=e=>{if(e.key==='Enter')smartSearch()};el('filter').onchange=render;el('onlyNew').onchange=render;el('root').onchange=()=>{if(el('root').value==='__add__'){el('root').value='';addRoot()}else render()};el('rescan').onclick=()=>startScanInBackground(true);el('keep').onclick=()=>action('keep');el('move').onclick=()=>openMoveDialog(selectedPaths());el('del').onclick=()=>action('delete');el('all').onchange=e=>{visible().forEach(x=>e.target.checked?chosen.add(x.id):chosen.delete(x.id));render()};
+document.querySelectorAll('th.sortable').forEach(th=>th.onclick=()=>setSort(th.dataset.sort));el('settingsBtn').onclick=()=>openSettings(settingsPane||'model');el('smartSearch').onclick=smartSearch;el('settingsAnalyze').onclick=analyzeNow;el('q').oninput=()=>{searchVersion++;naturalPaths=null;el('searchStatus').textContent='';el('smartSearch').disabled=false;el('smartSearch').classList.remove('searching');el('smartSearch').textContent='智能搜索';render()};el('q').onkeydown=e=>{if(e.key==='Enter')smartSearch()};el('filter').onchange=render;el('onlyNew').onchange=render;el('root').onchange=()=>{if(el('root').value==='__add__'){el('root').value='';addRoot()}else render()};el('rescan').onclick=()=>startScanInBackground(true);el('keep').onclick=()=>action('keep');el('move').onclick=()=>openMoveDialog(selectedPaths());el('del').onclick=()=>action('delete');el('all').onchange=e=>{let ck=!!e.target.checked;visible().forEach(x=>ck?chosen.add(x.id):chosen.delete(x.id));document.querySelectorAll('.pick').forEach(p=>{p.checked=chosen.has(p.dataset.id)});update()};
 el('noticeClose').onclick=async()=>{
 	hideNotice=true;syncNotice();
 	if(el('showNotice'))el('showNotice').checked=false;
@@ -647,9 +647,9 @@ let started=false;async function startWhenReady(){
   try{let v=await api.app_version();if(v&&v.ok&&v.result)el('ver').textContent='V'+v.result}catch(_){}
   try{let gl=await api.group_list();if(gl&&gl.ok&&Array.isArray(gl.result)&&gl.result.length){scanGroups=gl.result.slice();if(!groupOf(activeGroup))activeGroup=scanGroups[0].id;renderTags();fillRootSelect();refreshCounts()}}catch(_){}
  }
- await loadCached();
+ let snap=await loadCached();
  await afterDataRefresh();
- startScanInBackground(false);
+ if(!snap||!snap.current)startScanInBackground(false);
 }
 window.addEventListener('pywebviewready',startWhenReady);startWhenReady();
 

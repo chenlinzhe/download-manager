@@ -1980,3 +1980,72 @@ class TestCli(TempApp):
         data = json.loads(target.read_text(encoding='utf-8'))
         self.assertFalse(data['ok'])
         self.assertIn('error', data)
+
+
+class TestDeepOptimizations(TempApp):
+    def setUp(self):
+        super().setUp()
+        self._cache = server.CACHE
+        server.CACHE = {}
+        self._classify = server.classify_first_level
+        server.classify_first_level = lambda children: {}
+        self.root = self.dir / 'dl'
+        (self.root / 'pkg1' / 'sub').mkdir(parents=True)
+        (self.root / 'pkg1' / 'sub' / 'a.bin').write_bytes(b'x' * 10)
+        server.roots = lambda: [self.root]
+
+    def tearDown(self):
+        server.classify_first_level = self._classify
+        server.CACHE = self._cache
+        super().tearDown()
+
+    def test_cached_snapshot_reports_current_status(self):
+        first = server.cached_snapshot()
+        self.assertFalse(first.get('current'))
+        server.scan(True)
+        second = server.cached_snapshot()
+        self.assertTrue(second.get('current'), u'刚扫完且目录未变时 current 应为 True')
+        extra_root = self.dir / 'extra'
+        extra_root.mkdir()
+        g = server.add_group(u'测试组'); server.add_manual_roots([str(extra_root)], g['id'])
+        third = server.cached_snapshot()
+        self.assertFalse(third.get('current'), u'新增目录后 rootSig 变化，current 应为 False')
+
+    def test_summary_detects_first_level_subdir_change(self):
+        pkg = self.root / 'pkg1'
+        cache = {}
+        size1, files1 = server.summary(pkg, cache)[:2]
+        self.assertEqual((size1, files1), (10, 1))
+        import time as _t
+        _t.sleep(0.02)
+        (pkg / 'sub' / 'b.bin').write_bytes(b'y' * 25)
+        size2, files2 = server.summary(pkg, cache)[:2]
+        self.assertEqual((size2, files2), (35, 2), u'二级子目录内新增文件后应感知变更并重算')
+
+    def test_media_directory_kind_skips_walk_skip_and_uses_cache(self):
+        album = self.dir / 'photos'
+        (album / 'node_modules' / 'lib').mkdir(parents=True)
+        for i in range(50):
+            (album / 'node_modules' / 'lib' / ('code%d.js' % i)).write_text('x', encoding='utf-8')
+        for i in range(5):
+            (album / ('pic%d.jpg' % i)).write_bytes(b'img')
+        cache = {}
+        kind = server.media_directory_kind(album, cache)
+        self.assertEqual(kind, u'图片', u'node_modules 里的代码文件不应冲淡相册目录识别')
+        key = str(album).lower()
+        self.assertEqual(cache[key].get('mediaKind'), u'图片')
+        size, files = server.summary(album, cache)[:2]
+        self.assertEqual(files, 5)
+        self.assertEqual(cache[key].get('mediaKind'), u'图片', u'summary 更新缓存后仍保留 mediaKind')
+
+    def test_vector_index_reuses_token_cache(self):
+        server._TOK_CACHE.clear()
+        items = [
+            {'name': 'chrome_installer.exe', 'path': 'D:\dl\chrome.exe', 'note': u'谷歌浏览器安装包'},
+            {'name': 'python_setup.exe', 'path': 'D:\dl\python.exe', 'note': u'Python 开发环境'},
+        ]
+        server._vector_index(items)
+        self.assertEqual(len(server._TOK_CACHE), 2)
+        items[1] = dict(items[1], note=u'Python 3.12 解释器安装包')
+        server._vector_index(items)
+        self.assertEqual(len(server._TOK_CACHE), 3)

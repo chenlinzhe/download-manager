@@ -239,6 +239,7 @@ def _llm_error(e, key='', model='', label='DeepSeek'):
  return 'AI 调用失败：'+str(e)[:150]
 
 _VEC={'fp':None,'idf':None,'docs':None}
+_TOK_CACHE={}
 def _search_text(item):
  # V2.8：你动过这一格（改写 / 删掉 AI 那句）之后，AI 原话就不再算这一格的内容，搜索也不该再命中它
  summary='' if item.get('aiHidden') else (item.get('aiDescription') or {}).get('summary','')
@@ -279,10 +280,13 @@ def _vector_index(items):
  texts=[_search_text(x) for x in items]
  fp=str(hash(tuple(texts)))
  if _VEC['fp']==fp: return _VEC['idf'],_VEC['docs']
+ if len(_TOK_CACHE)>4000: _TOK_CACHE.clear()
  N=len(texts); df={}
  docs=[]
  for t in texts:
-  toks=_tok(t); docs.append(toks)
+  toks=_TOK_CACHE.get(t)
+  if toks is None: toks=_tok(t); _TOK_CACHE[t]=toks
+  docs.append(toks)
   for term in set(toks): df[term]=df.get(term,0)+1
  idf={t:math.log((N+1)/(d+1))+1 for t,d in df.items()}
  vecs=[_tfidf(docs[i],idf) for i in range(N)]
@@ -376,44 +380,95 @@ def media_file_kind(p):
  ext=p.suffix.lower()
  return '图片' if ext in IMAGE else ('视频' if ext in VIDEO else ('音乐' if ext in AUDIO else ''))
 
-def media_directory_kind(p):
- """Classify a directory when media is at least 60% of sampled files."""
- counts={'图片':0,'视频':0,'音乐':0}; total=0
- try:
-  for base,ds,fs in os.walk(p,onerror=lambda e:None):
-   for name in fs:
-    total+=1; kind=media_file_kind(Path(name))
-    if kind: counts[kind]+=1
-    if total>=300: break
-   if total>=300: break
- except OSError: return ''
- media=sum(counts.values())
- if total<2 or media/total<0.60: return ''
- kind=max(counts,key=counts.get)
- # Require the leading kind to dominate all files; otherwise use generic media.
- return kind if counts[kind]/total>=0.50 else ''
-
-# 统计大小 / 文件数时跳过的目录（依赖、缓存、版本库）。这些不是下载内容本身，
+# 统计大小 / 文件数时跳过的目录（依赖、缓存、版本库、构建产物）。这些不是下载内容本身，
 # 但动辄几十万个文件，走进去会让扫描慢上几分钟，所以只算一个目录、不进去数。
 WALK_SKIP=frozenset('''node_modules __pycache__ .git .svn .hg .venv venv .tox .mypy_cache
 .pytest_cache site-packages .next .nuxt .cache .gradle .m2 .pnpm-store .yarn .parcel-cache
-.turbo .svelte-kit .angular bower_components jspm_packages .eggs .bundle .cargo .npm .nuget'''.split())
+.turbo .svelte-kit .angular bower_components jspm_packages .eggs .bundle .cargo .npm .nuget
+npm-cache uv-cache uv-tools .codex-history .codex-runtime .dotnet-home .dotnet
+target out .idea .vscode .vs obj'''.split())
 HINT_RE=re.compile(r'crack|keygen|注册机|破解|无限试用|激活工具|serial',re.I)
+SUMMARY_MAX_FILES=30000
+
+def _dir_mtime_sig(p,st=None):
+ """返回目录的轻量变更签名 [top_mtime, max_sub_mtime, top_count]。
+ Windows 下往二级子目录里增删改文件不会更新顶层目录的 st_mtime，
+ 扫一遍一级子项（跳过 WALK_SKIP）即可在毫秒级内感知子目录变更。"""
+ try:
+  if st is None: st=os.stat(p)
+  top_m=float(st.st_mtime)
+ except OSError: return [0.0,0.0,0]
+ sub_m=top_m; cnt=0
+ try:
+  with os.scandir(p) as it:
+   for e in it:
+    cnt+=1
+    try:
+     if e.name.lower() in WALK_SKIP: continue
+     em=float(os.stat(e.path).st_mtime if e.is_dir(follow_symlinks=False) else e.stat(follow_symlinks=False).st_mtime)
+     if em>sub_m: sub_m=em
+    except OSError: pass
+ except OSError: pass
+ return [top_m,sub_m,cnt]
+
+def media_directory_kind(p,cache=None):
+ """Classify a directory when media is at least 60% of sampled files."""
+ key=str(p).lower()
+ sig=None
+ if cache is not None:
+  sig=_dir_mtime_sig(p)
+  hit=cache.get(key)
+  if isinstance(hit,dict) and hit.get('subSig')==sig and 'mediaKind' in hit:
+   return str(hit.get('mediaKind') or '')
+ counts={'图片':0,'视频':0,'音乐':0}; total=0
+ stack=[p]
+ while stack and total<300:
+  base=stack.pop()
+  try: it=os.scandir(base)
+  except OSError: continue
+  with it:
+   for e in it:
+    try:
+     if e.is_dir(follow_symlinks=False):
+      if e.name.lower() in WALK_SKIP: continue
+      stack.append(e.path); continue
+    except OSError: continue
+    total+=1; kind=media_file_kind(Path(e.name))
+    if kind: counts[kind]+=1
+    if total>=300: break
+ media=sum(counts.values())
+ if total<2 or media/total<0.60: res=''
+ else:
+  kind=max(counts,key=counts.get)
+  # Require the leading kind to dominate all files; otherwise use generic media.
+  res=kind if counts[kind]/total>=0.50 else ''
+ if cache is not None:
+  if sig is None: sig=_dir_mtime_sig(p)
+  entry=cache.get(key)
+  if isinstance(entry,dict) and entry.get('subSig')==sig: entry['mediaKind']=res
+  else: cache[key]={'subSig':sig,'mediaKind':res}
+ return res
 
 def summary(p,cache=None):
  """统计一个条目的大小、文件数、目录数与最新时间。用 os.scandir（比 os.walk+Path.stat 快
  一个数量级），并跳过依赖/缓存目录；跳过目录仍计入目录数，只是不进去逐个文件数。
- cache 是上次的统计结果：目录的修改时间没变就直接沿用，重复扫描几乎瞬间完成。"""
+ cache 是上次的统计结果：目录及一级子目录修改时间没变就直接沿用，重复扫描几乎瞬间完成。"""
  size=files=dirs=err=0; newest=0.0; hints=[]
  try: st=os.stat(p)
  except OSError: raise
  if not os.path.isdir(p):
   return st.st_size,1,0,st.st_mtime,[],0
  key=str(p).lower()
+ sig=None; prev_mk=None
  if cache is not None:
+  sig=_dir_mtime_sig(p,st)
   hit=cache.get(key)
-  if isinstance(hit,dict) and hit.get('mtime')==st.st_mtime and isinstance(hit.get('size'),int):
-   return hit['size'],int(hit.get('files') or 0),int(hit.get('dirs') or 0),float(hit.get('newest') or st.st_mtime),list(hit.get('hints') or []),int(hit.get('err') or 0)
+  if isinstance(hit,dict):
+   prev_mk=hit.get('mediaKind')
+   legacy_ok=('subSig' not in hit and hit.get('mtime')==st.st_mtime and sig[1]<=max(float(hit.get('newest') or 0),st.st_mtime)+2)
+   if (hit.get('subSig')==sig or legacy_ok) and isinstance(hit.get('size'),int):
+    if 'subSig' not in hit: hit['subSig']=sig
+    return hit['size'],int(hit.get('files') or 0),int(hit.get('dirs') or 0),float(hit.get('newest') or st.st_mtime),list(hit.get('hints') or []),int(hit.get('err') or 0)
  stack=[p]
  while stack:
   base=stack.pop()
@@ -424,7 +479,7 @@ def summary(p,cache=None):
     try:
      if e.is_dir(follow_symlinks=False):
       dirs+=1
-      if e.name.lower() in WALK_SKIP: continue
+      if e.name.lower() in WALK_SKIP or files>=SUMMARY_MAX_FILES: continue
       stack.append(e.path); continue
      s=e.stat(follow_symlinks=False)
     except OSError: err+=1; continue
@@ -432,7 +487,10 @@ def summary(p,cache=None):
     if s.st_mtime>newest: newest=s.st_mtime
     if len(hints)<6 and HINT_RE.search(e.name): hints.append(e.name)
  if cache is not None:
-  cache[key]={'mtime':st.st_mtime,'size':size,'files':files,'dirs':dirs,'newest':newest,'hints':hints[:6],'err':err}
+  if sig is None: sig=_dir_mtime_sig(p,st)
+  entry={'mtime':st.st_mtime,'subSig':sig,'size':size,'files':files,'dirs':dirs,'newest':newest,'hints':hints[:6],'err':err}
+  if prev_mk is not None: entry['mediaKind']=prev_mk
+  cache[key]=entry
  return size,files,dirs,newest,hints[:6],err
 
 def analyze(p,size,files,newest,hints):
@@ -1555,7 +1613,7 @@ def cached_snapshot():
  snap=load_json_file(SNAPSHOT_FILE,None)
  if not isinstance(snap,dict) or not isinstance(snap.get('items'),list):
   return {'items':[],'generatedAt':'','roots':[],'errors':[],'groups':group_list(),
-          'cached':False,'empty':True,'ageSeconds':None}
+          'cached':False,'empty':True,'ageSeconds':None,'current':False}
  data={'generatedAt':snap.get('generatedAt'),'items':snap['items'],'roots':snap.get('roots',[]),
        'errors':snap.get('errors',[]),'rootSig':snap.get('rootSig')}
  with LOCK: CACHE.clear(); CACHE.update(data,at=time.time())
@@ -1563,6 +1621,7 @@ def cached_snapshot():
  out['cached']=True
  try: out['ageSeconds']=max(0,int((datetime.now()-datetime.fromisoformat(snap.get('generatedAt') or '')).total_seconds()))
  except (ValueError,TypeError): out['ageSeconds']=None
+ out['current']=bool(snapshot_is_current(snap) and out['ageSeconds'] is not None and out['ageSeconds']<SCAN_TTL_DAYS*86400)
  return out
 
 def scan_async(force=False):
@@ -1605,13 +1664,28 @@ def _scan_impl(force=False):
   if isinstance(cached,dict): sum_cache=cached
  if not force:
   snap=load_json_file(SNAPSHOT_FILE,None)
-  if isinstance(snap,dict) and isinstance(snap.get('items'),list) and snap.get('generatedAt'):
-   try: age=(datetime.now()-datetime.fromisoformat(snap['generatedAt'])).total_seconds()
-   except (ValueError,TypeError): age=-1
-   if 0<=age<SCAN_TTL_DAYS*86400 and snap.get('rootSig')==sig:
-    data={'generatedAt':snap['generatedAt'],'items':snap['items'],'roots':snap.get('roots',[]),'errors':snap.get('errors',[]),'rootSig':sig}
-    with LOCK: CACHE.clear(); CACHE.update(data,at=time.time())
-    return _finalize(dict(data,reused=True))
+  if isinstance(snap,dict) and isinstance(snap.get('items'),list):
+   if not sum_cache:
+    for it in snap['items']:
+     try:
+      ip=Path(it['path'])
+      if not ip.is_dir(): continue
+      st=os.stat(ip); sig_m=_dir_mtime_sig(ip,st)
+      nw=datetime.fromisoformat(str(it.get('modified') or '')).timestamp()
+      if sig_m[0]<=nw+2 and sig_m[1]<=nw+2:
+       mk='图片' if it.get('kind')=='图片目录' else ('视频' if it.get('kind')=='视频目录' else ('音乐' if it.get('kind')=='音乐目录' else ''))
+       sum_cache[str(ip).lower()]={'mtime':st.st_mtime,'subSig':sig_m,'size':int(it.get('size') or 0),'files':int(it.get('files') or 0),'dirs':int(it.get('dirs') or 0),'newest':nw,'hints':[],'err':int(it.get('readErrors') or 0),'mediaKind':mk}
+     except Exception: pass
+   if snap.get('generatedAt'):
+    try: age=(datetime.now()-datetime.fromisoformat(snap['generatedAt'])).total_seconds()
+    except (ValueError,TypeError): age=-1
+    if 0<=age<SCAN_TTL_DAYS*86400 and snap.get('rootSig')==sig:
+     if sum_cache and not SUMMARY_CACHE_FILE.exists():
+      try: save_json_file(SUMMARY_CACHE_FILE,sum_cache)
+      except Exception: pass
+     data={'generatedAt':snap['generatedAt'],'items':snap['items'],'roots':snap.get('roots',[]),'errors':snap.get('errors',[]),'rootSig':sig}
+     with LOCK: CACHE.clear(); CACHE.update(data,at=time.time())
+     return _finalize(dict(data,reused=True))
  set_progress('枚举扫描目录'); rr=[]; out=[]; errors=[]; labels=load_labels(); ai_cache=load_json_file(AI_CACHE_FILE,{}); old_inventory=set(load_json_file(INVENTORY_FILE,[])); baseline=not INVENTORY_FILE.exists(); seen_roots=set()
  for group_rows in gs:
   for raw in group_rows['roots']:
@@ -1636,16 +1710,18 @@ def _scan_impl(force=False):
    out.append(item); return item
   except OSError as e: errors.append(str(e))
  for ri,(grp,root) in enumerate(rr,1):
-  set_progress('统计目录内容 · '+os.path.basename(str(root))[:20],ri,len(rr))
+  rname=os.path.basename(str(root))[:20] or str(root)[:20]
+  set_progress('统计目录内容 · '+rname,ri,len(rr))
   try: children=list(root.iterdir())
   except OSError as e: errors.append(str(e)); continue
   ign_names,ign_paths=ignore_sets()
   if ign_names or ign_paths: children=[p for p in children if not is_ignored(p,ign_names,ign_paths)]
-  media_kinds={str(p):media_directory_kind(p) for p in children if p.is_dir()}
+  media_kinds={str(p):media_directory_kind(p,sum_cache) for p in children if p.is_dir()}
   decisions=classify_first_level([p for p in children if not media_kinds.get(str(p))])
   for p in children:
    # Standalone media files are personal content, not downloadable packages.
    if p.is_file() and media_file_kind(p): continue
+   set_progress('统计目录内容 · '+rname+' / '+p.name[:18],ri,len(rr))
    media_kind=media_kinds.get(str(p),'')
    if media_kind:
     add_item(p,root,media_kind=media_kind,grp=grp); continue
@@ -1656,7 +1732,7 @@ def _scan_impl(force=False):
     if ign_names or ign_paths: members=[m for m in members if not is_ignored(m,ign_names,ign_paths)]
     for member in members:
      if member.is_file() and media_file_kind(member): continue
-     member_media=media_directory_kind(member) if member.is_dir() else ''
+     member_media=media_directory_kind(member,sum_cache) if member.is_dir() else ''
      add_item(member,root,p.name,decision.get('reason','多个下载包的集合'),member_media,grp)
    else:
     one=add_item(p,root,grp=grp)
@@ -1677,7 +1753,10 @@ def _scan_impl(force=False):
  if sum_cache:
   keys=set()
   for item in out:
-   try: keys.add(str(item['path']).lower())
+   try:
+    keys.add(str(item['path']).lower())
+    if item.get('collection') and item.get('parentPath'):
+     keys.add(str(item['parentPath']).lower())
    except (KeyError,TypeError): pass
   save_json_file(SUMMARY_CACHE_FILE,{k:v for k,v in sum_cache.items() if k in keys})
  data={'generatedAt':datetime.now().isoformat(timespec='seconds'),'items':out,'roots':[str(p) for _,p in rr],'errors':errors,'rootSig':sig,'version':APP_VERSION}
