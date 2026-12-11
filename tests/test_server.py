@@ -1291,6 +1291,21 @@ class TestEnrichForce(TempApp):
         self.assertEqual(self.calls, [self.items[1]['path']])
         self.assertEqual(out['result'][self.items[1]['path']]['summary'], u'第1次分析的说明')
 
+    def test_enrich_syncs_cached_snapshot(self):
+        """AI 分析完成后同步写回快照与缓存，下次打开秒读快照时不会丢掉刚生成的说明。"""
+        server.save_json_file(server.SNAPSHOT_FILE, {
+            'generatedAt': '2026-08-20T12:00:00',
+            'items': [dict(x) for x in self.items],
+            'roots': ['D:/dl'],
+            'errors': [],
+            'rootSig': server.roots_signature(),
+        })
+        out = server.enrich_items([self.items[1]['path']])
+        self.assertTrue(out['ok'])
+        snap = server.cached_snapshot()
+        by_path = {x['path']: x for x in snap['items']}
+        self.assertEqual(by_path[self.items[1]['path']]['aiDescription']['summary'], u'第1次分析的说明')
+
 
 # -*- coding: utf-8 -*-
 class TestResourceGroups(TempApp):

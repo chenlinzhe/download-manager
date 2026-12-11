@@ -1252,6 +1252,23 @@ def enrich_items(paths, force=False, deep=False):
   rest=load_ai_hidden()
   for path in fresh: rest.pop(path,None)
   save_ai_hidden(rest)
+ if results:
+  by_path={str(k).lower():v for k,v in results.items() if k and v}
+  fresh_set={str(k).lower() for k in fresh}
+  with LOCK:
+   for it in CACHE.get('items') or []:
+    k=str(it.get('path') or '').lower()
+    if k in by_path:
+     it['aiDescription']=by_path[k]
+     if k in fresh_set: it['aiHidden']=False
+  snap=load_json_file(SNAPSHOT_FILE,None)
+  if isinstance(snap,dict) and isinstance(snap.get('items'),list):
+   changed=False
+   for it in snap['items']:
+    k=str(it.get('path') or '').lower()
+    if k in by_path and it.get('aiDescription')!=by_path[k]:
+     it['aiDescription']=by_path[k]; changed=True
+   if changed: save_json_file(SNAPSHOT_FILE,snap)
  return {'ok':not errors,'result':results,'errors':errors,'skipped':skipped,'deep':bool(deep),'fresh':fresh}
 
 def collection_signature(p):
@@ -1387,11 +1404,15 @@ def save_note(path, text, hide_ai=False):
 
 def _with_notes(data):
  if not isinstance(data,dict) or not isinstance(data.get('items'),list): return data
- notes=load_notes(); hidden=load_ai_hidden()
+ notes=load_notes(); hidden=load_ai_hidden(); ai_cache=load_json_file(AI_CACHE_FILE,{})
+ if not isinstance(ai_cache,dict): ai_cache={}
  for item in data['items']:
   if isinstance(item,dict):
    item['note']=notes.get(str(item.get('path')),'')
    item['aiHidden']=str(item.get('path')) in hidden
+   if ai_cache and not item.get('mediaDirectory'):
+    fp=item.get('fingerprint') or (item_fingerprint(item) if ('name' in item and 'size' in item and 'modified' in item) else '')
+    if fp and fp in ai_cache: item['aiDescription']=ai_cache[fp]
  return data
 
 def ai_skip_list():

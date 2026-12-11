@@ -42,13 +42,13 @@ function uiConfirm(text,okLabel,title){
   setTimeout(()=>ok.focus(),30);
  });
 }
-let items=[],chosen=new Set(),scanGroups=[],activeGroup='download',scanInfo=null,naturalPaths=null,searchVersion=0,sortKey='modified',sortDir=-1,lastDestination='',moveTargets=[];
-const native=()=>window.desktop||window.pywebview?.api;const el=id=>document.getElementById(id);function fmt(n){if(!n)return'0 B';let u=['B','KB','MB','GB','TB'],i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return(n/1024**i).toFixed(i?1:0)+' '+u[i]}function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function cls(r){return (r==='建议保留'||r==='保留（手工）')?'keep':r==='待确认'?'review':'drop'}function fuzzy(text,q){text=(text||'').toLowerCase();q=(q||'').toLowerCase().trim();if(!q)return true;return text.includes(q)}const REC_ORDER={'保留（手工）':0,'建议保留':1,'待确认':2,'不用保住':3};
+let items=[],chosen=new Set(),lastPickedId='',scanGroups=[],activeGroup='download',scanInfo=null,naturalPaths=null,searchVersion=0,sortKey='modified',sortDir=-1,lastDestination='',moveTargets=[];
+const native=()=>window.desktop||window.pywebview?.api;const el=id=>document.getElementById(id);function fmt(n){if(!n)return'0 B';let u=['B','KB','MB','GB','TB'],i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));return(n/1024**i).toFixed(i?1:0)+' '+u[i]}function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}function cls(r){return (r==='建议保留'||r==='保留（手工）')?'keep':r==='待确认'?'review':'drop'}function fuzzy(text,q){text=(text||'').toLowerCase();q=(q||'').toLowerCase().trim();if(!q)return true;return text.includes(q)}function syncSearchText(x){if(!x)return '';x._qText=[x.name,x.displayName,x.path,x.kind,(x.aiHidden?'':(x.aiDescription||{}).summary),x.note].join(' ').toLowerCase();return x._qText}const REC_ORDER={'保留（手工）':0,'建议保留':1,'待确认':2,'不用保住':3};
 const SORT_LABELS={modified:'最近修改',size:'大小',name:'名称',score:'价值分',rec:'建议',ai:'AI说明'};
 function sortVal(x,k){switch(k){case'name':return (x.displayName||x.name||'').toLowerCase();case'rec':return REC_ORDER[x.recommendation]===undefined?9:REC_ORDER[x.recommendation];case'score':return x.score||0;case'size':return x.size||0;case'modified':return x.modified||'';case'ai':return (!x.aiHidden&&x.aiDescription&&x.aiDescription.summary)?1:((x.note&&String(x.note).trim())?1:0);case'redownload':return (x.redownload||'').toLowerCase();case'registration':return (x.registration||'').toLowerCase();case'why':return ((x.reasons||[]).join('；')).toLowerCase();default:return 0}}
 function syncSortUI(){document.querySelectorAll('th.sortable').forEach(th=>{th.classList.remove('asc','desc');if(th.dataset.sort===sortKey)th.classList.add(sortDir>0?'asc':'desc')});document.querySelectorAll('.sort-tag').forEach(b=>{let k=b.dataset.sort,on=(k===sortKey),base=SORT_LABELS[k]||k;b.classList.toggle('on',on);b.textContent=on?(base+(sortDir>0?' ↑':' ↓')):base})}
 function setSort(k){if(sortKey===k)sortDir=-sortDir;else{sortKey=k;sortDir=(k==='name'||k==='rec'||k==='redownload'||k==='registration'||k==='why')?1:-1}syncSortUI();render()}
-function visible(){let q=el('q').value,f=el('filter').value,r=el('root').value,onlyNew=el('onlyNew').checked;let v=items.filter(x=>(x.group||'download')===activeGroup&&(naturalPaths?naturalPaths.has(x.path):fuzzy([x.name,x.displayName,x.path,x.kind,(x.aiHidden?'':(x.aiDescription||{}).summary),x.note].join(' '),q))&&(!f||x.recommendation===f)&&(!r||x.root===r)&&(!onlyNew||x.isNew));if(sortKey)v.sort((m,n)=>{let p=sortVal(m,sortKey),q2=sortVal(n,sortKey);if(p!==q2)return(p<q2?-1:1)*sortDir;return(m.displayName||m.name||'').localeCompare(n.displayName||n.name||'')});return v}
+function visible(){let q=(el('q').value||'').toLowerCase().trim(),f=el('filter').value,r=el('root').value,onlyNew=el('onlyNew').checked;let v=items.filter(x=>(x.group||'download')===activeGroup&&(naturalPaths?naturalPaths.has(x.path):(!q||(x._qText!==undefined?x._qText:syncSearchText(x)).includes(q)))&&(!f||x.recommendation===f)&&(!r||x.root===r)&&(!onlyNew||x.isNew));if(sortKey)v.sort((m,n)=>{let p=sortVal(m,sortKey),q2=sortVal(n,sortKey);if(p!==q2)return(p<q2?-1:1)*sortDir;return(m.displayName||m.name||'').localeCompare(n.displayName||n.name||'')});return v}
 const COL_DEFAULTS=[38,230,320,118,78,94,108,128,220,260],COL_MINS=[38,110,140,86,64,72,88,88,110,120],COL_STORAGE_KEY='dpm_col_widths_v1';
 let colWidths=COL_DEFAULTS.slice(),colCustomized=false,suppressSortUntil=0;
 function applyColWidths(fillWrap){let cg=el('colGroup'),tb=el('pkgTable'),wrap=el('tableWrap');if(!cg||!tb)return;let cols=cg.querySelectorAll('col'),total=0;for(let i=0;i<cols.length;i++){let w=Math.max(COL_MINS[i]||50,Math.round(colWidths[i]||COL_DEFAULTS[i]||100));colWidths[i]=w;cols[i].style.width=w+'px';total+=w}let wrapW=wrap?wrap.clientWidth:0;if(fillWrap&&wrapW>total&&cols.length===10){let extra=wrapW-total,e2=Math.round(extra*0.45),e9=extra-e2;colWidths[2]+=e2;colWidths[9]+=e9;cols[2].style.width=colWidths[2]+'px';cols[9].style.width=colWidths[9]+'px';total=wrapW}tb.style.width=total+'px'}
@@ -95,7 +95,7 @@ function fillRootSelect(){
 }
 function switchGroup(gid){
  if(!gid||gid===activeGroup)return;
- activeGroup=gid;chosen.clear();naturalPaths=null;
+ activeGroup=gid;chosen.clear();lastPickedId='';naturalPaths=null;
  if(el('q'))el('q').value='';
  fillRootSelect();renderTags();render();refreshCounts();renderScanBar();
  let g=groupOf(gid);
@@ -176,12 +176,12 @@ function noteCell(x){
 	let title=x.aiHidden?'双击可以改这一格（这一格已经是你的话，AI 不再单独显示）；想让 AI 重新说一遍就按住 Shift 点「AI 分析」':'双击可以改这一格，或者按 Enter；单击不会进去';
 	return '<td class="llm" tabindex="0" data-path="'+esc(x.path)+'" title="'+esc(title)+'">'+aiBox(x)+'</td>'
 }
-function render(){let v=visible();el('body').innerHTML=v.length?v.map(x=>'<tr data-path="'+esc(x.path)+'"><td><input class="pick" type="checkbox" data-id="'+esc(x.id)+'" '+(chosen.has(x.id)?'checked':'')+'></td><td><div class="name">'+esc(x.displayName||x.name)+(x.isNew?' <span class="new">新增</span>':'')+'</div><button class="path open-path" data-path="'+esc(x.parentPath||x.path)+'" title="打开包所在目录">所在目录：'+esc(x.parentPath||x.path)+'</button><div class="muted">'+esc(x.kind)+' · '+x.files+' 文件</div></td>'+noteCell(x)+'<td><span class="badge '+cls(x.recommendation)+'">'+x.recommendation+(x.manualKeep?'<button class="badge-x" data-unkeep="'+esc(x.path)+'" title="取消保留（按实际情况重新评估）">✕</button>':'')+'</span></td><td><b>'+x.score+'</b></td><td>'+fmt(x.size)+'</td><td>'+esc(x.modified.slice(0,10))+'<div class="muted">'+x.ageDays+' 天前</div></td><td>'+esc(x.redownload)+'</td><td class="'+(x.suspicious?'warn':'')+'">'+esc(x.registration)+'</td><td class="why">'+x.reasons.map(esc).join('；')+'</td></tr>').join(''):'<tr><td colspan="10" class="empty">'+(items.length?'没有符合筛选条件的项目':'还没有扫描结果：首次使用会在后台自动扫描，扫完自动出现在这里（现在就能操作，不用等）')+'</td></tr>';document.querySelectorAll('.open-path').forEach(e=>e.onclick=async()=>{let d=await native().open_path(e.dataset.path);if(!d.ok)alert(d.error)});document.querySelectorAll('button.badge-x').forEach(b=>b.onclick=e=>{e.stopPropagation();unkeepRows([b.dataset.unkeep])});document.querySelectorAll('td.llm').forEach(td=>{td.ondblclick=()=>editNote(td);td.onkeydown=e=>{if(e.target&&e.target.tagName==='TEXTAREA')return;if(e.key==='Enter'||e.key==='F2'){e.preventDefault();editNote(td)}}});document.querySelectorAll('.pick').forEach(e=>e.onchange=()=>{e.checked?chosen.add(e.dataset.id):chosen.delete(e.dataset.id);update()});update()}function selectedItems(){return items.filter(x=>chosen.has(x.id))}
+function handlePickClick(pick,ev){let id=pick.dataset.id,ck=!!pick.checked;if(ev&&ev.shiftKey&&lastPickedId&&lastPickedId!==id){let v=visible(),i1=v.findIndex(x=>x.id===lastPickedId),i2=v.findIndex(x=>x.id===id);if(i1>=0&&i2>=0){let lo=Math.min(i1,i2),hi=Math.max(i1,i2);for(let i=lo;i<=hi;i++)ck?chosen.add(v[i].id):chosen.delete(v[i].id);el('body').querySelectorAll('input.pick').forEach(p=>{p.checked=chosen.has(p.dataset.id)})}else{ck?chosen.add(id):chosen.delete(id)}}else{ck?chosen.add(id):chosen.delete(id)}lastPickedId=id;update()}function render(){let v=visible();el('body').innerHTML=v.length?v.map(x=>'<tr data-path="'+esc(x.path)+'"><td><input class="pick" type="checkbox" title="勾选此项（按住 Shift 点击可连选区间）" data-id="'+esc(x.id)+'" '+(chosen.has(x.id)?'checked':'')+'></td><td><div class="name">'+esc(x.displayName||x.name)+(x.isNew?' <span class="new">新增</span>':'')+'</div><button class="path open-path" data-path="'+esc(x.parentPath||x.path)+'" title="打开包所在目录">所在目录：'+esc(x.parentPath||x.path)+'</button><div class="muted">'+esc(x.kind)+' · '+x.files+' 文件</div></td>'+noteCell(x)+'<td><span class="badge '+cls(x.recommendation)+'">'+x.recommendation+(x.manualKeep?'<button class="badge-x" data-unkeep="'+esc(x.path)+'" title="取消保留（按实际情况重新评估）">✕</button>':'')+'</span></td><td><b>'+x.score+'</b></td><td>'+fmt(x.size)+'</td><td>'+esc(x.modified.slice(0,10))+'<div class="muted">'+x.ageDays+' 天前</div></td><td>'+esc(x.redownload)+'</td><td class="'+(x.suspicious?'warn':'')+'">'+esc(x.registration)+'</td><td class="why">'+x.reasons.map(esc).join('；')+'</td></tr>').join(''):'<tr><td colspan="10" class="empty">'+(items.length?'没有符合筛选条件的项目':'还没有扫描结果：首次使用会在后台自动扫描，扫完自动出现在这里（现在就能操作，不用等）')+'</td></tr>';update()}function selectedItems(){return items.filter(x=>chosen.has(x.id))}
 function selectedPaths(){return selectedItems().map(x=>x.path)}
 function update(){
- let n=chosen.size,picked=selectedItems();
+ let n=chosen.size,picked=selectedItems(),sumSize=picked.reduce((a,x)=>a+(x.size||0),0);
  let anyKeep=picked.some(x=>x.manualKeep),anyUnkept=picked.some(x=>!x.manualKeep),kept=picked.filter(x=>x.manualKeep).length;
- el('selected').textContent='已选 '+n+' 项';
+ el('selected').textContent=n?('已选 '+n+' 项（'+fmt(sumSize)+'）'):'已选 0 项';let allBox=el('all');if(allBox){let v=visible(),vn=v.length,vc=0;for(let i=0;i<vn;i++)if(chosen.has(v[i].id))vc++;allBox.checked=vn>0&&vc===vn;allBox.indeterminate=vc>0&&vc<vn}
  let keep=el('keep'),unkeep=el('unkeep'),ignore=el('ignore'),move=el('move'),del=el('del');
  keep.disabled=!n||!anyUnkept;
  unkeep.disabled=!n||!anyKeep;
@@ -197,15 +197,15 @@ function update(){
 function applyScanData(d,force,quiet){
  if(!d||d.error)throw Error((d&&d.error)||'扫描结果无效');
  let keep=new Set(chosen);
- items=Array.isArray(d.items)?d.items:[];
- chosen=new Set([...keep].filter(id=>items.some(x=>x.id===id)));
+ items=Array.isArray(d.items)?d.items:[];items.forEach(syncSearchText);
+ chosen=new Set([...keep].filter(id=>items.some(x=>x.id===id)));if(lastPickedId&&!items.some(x=>x.id===lastPickedId))lastPickedId='';
  scanGroups=(d.groups||[]).slice();
  if(!scanGroups.length)scanGroups=[{id:'download',name:'下载包',roots:d.roots||[],count:items.length,builtin:true}];
  if(!groupOf(activeGroup))activeGroup=scanGroups[0].id;
  scanInfo={generatedAt:d.generatedAt,force:!!force,reused:!!d.reused,errs:d.errors||[]};
- let scroller=document.scrollingElement||document.documentElement,top=scroller?scroller.scrollTop:0;
+ let scroller=document.scrollingElement||document.documentElement,top=scroller?scroller.scrollTop:0;let tw=el('tableWrap'),twTop=tw?tw.scrollTop:0,twLeft=tw?tw.scrollLeft:0;
  refreshCounts();fillRootSelect();renderTags();renderScanBar();render();
- if(quiet&&scroller)scroller.scrollTop=top;
+ if(quiet){if(scroller)scroller.scrollTop=top;if(tw){tw.scrollTop=twTop;tw.scrollLeft=twLeft}}
  return items;
 }
 async function fetchCached(){
@@ -484,15 +484,15 @@ async function enrich(paths, quiet = false, force = false, skipped = 0, deep = f
 	let errors = [], b = el('aiAnalyze');
 	if (b) b.disabled = true;
 	enrichRunning++; infoBusy('正在分析 ' + paths.length + ' 项…');
-	for (let i = 0; i < paths.length; i += 10) {
-		let group = paths.slice(i, i + 10);
+	for (let i = 0; i < paths.length; i += 4) {
+		let group = paths.slice(i, i + 4);
 		let span = (i + 1) + '–' + Math.min(i + group.length, paths.length);
 		enrichLabel = '正在分析第 ' + span + ' 项（共 ' + paths.length + ' 项）'; infoBusyText(enrichLabel);
 		el('status').textContent = 'DeepSeek 并发分析 ' + span + ' / ' + paths.length;
 		let d;
 			try { d = await native().enrich(group, !!force, !!deep) } catch (e) { d = { ok: false, error: e.message } }
-		if (d && d.result) for (let x of items) if (d.result[x.path]) x.aiDescription = d.result[x.path];
-		if (d && d.fresh) for (let x of items) if (d.fresh.indexOf(x.path) >= 0) x.aiHidden = false;   /* 重做成功：AI 那句回到你写的话下面 */
+		if (d && d.result) for (let x of items) if (d.result[x.path]) { x.aiDescription = d.result[x.path]; syncSearchText(x) }
+		if (d && d.fresh) for (let x of items) if (d.fresh.indexOf(x.path) >= 0) { x.aiHidden = false; syncSearchText(x) }   /* 重做成功：AI 那句回到你写的话下面 */
 		if (!editingPath) render(); else deferredRender = true;   /* 你正在改这一格就先不重绘，改完再画 */
 		if (!d || !d.ok) errors.push(...Object.values((d && d.errors) || { error: (d && d.error) || '未知错误' }))
 	}
@@ -513,7 +513,7 @@ async function smartSearch(){
  let qterms=cutTerms(q);
  let preApi=native();
  if(preApi&&typeof preApi.tokenize==='function'){try{let t=await preApi.tokenize(q);if(t&&t.ok&&Array.isArray(t.result)&&t.result.length)qterms=t.result}catch(_){}}
- let local=items.filter(x=>{let t=[x.name,x.displayName,x.path,x.kind,(x.aiHidden?'':(x.aiDescription||{}).summary),x.note].join(' ').toLowerCase();return qterms.some(w=>t.includes(w));}).map(x=>x.path);
+ let local=items.filter(x=>{let t=x._qText!==undefined?x._qText:syncSearchText(x);return qterms.some(w=>t.includes(w));}).map(x=>x.path);
  naturalPaths=new Set(local);render();
  try{
   let api=native();if(!api||typeof api.natural_search!=='function')throw Error('智能搜索接口尚未就绪');
@@ -698,7 +698,7 @@ async function editNote(td){
 		let d;
 		try{d=await native().set_note(path,v,hideAI)}catch(e){d={ok:false,error:e.message}}
 		if(!d||!d.ok){toast('保存失败：'+((d&&d.error)||'未知错误'),true);shut();td.innerHTML=old;return}
-		if(item){item.note=(d.result&&d.result.note)||'';item.aiHidden=!!(d.result&&d.result.aiHidden)}
+		if(item){item.note=(d.result&&d.result.note)||'';item.aiHidden=!!(d.result&&d.result.aiHidden);syncSearchText(item)}
 		shut();
 		td.innerHTML=item?aiBox(item):old;
 		if(item)td.title=item.aiHidden?'双击可以改这一格（这一格已经是你的话，AI 不再单独显示）；想让 AI 重新说一遍就按住 Shift 点「AI 分析」':'双击可以改这一格，或者按 Enter；单击不会进去';
@@ -716,7 +716,7 @@ async function editNote(td){
 }
 /* ---------- V1.3：右键菜单 / 忽略名单 / AI 分析 ---------- */
 function refreshCounts(){let g=groupItems();el('count').textContent=g.length;el('size').textContent=fmt(g.reduce((a,x)=>a+x.size,0));el('drop').textContent=g.filter(x=>x.recommendation==='不用保住').length;el('risky').textContent=g.filter(x=>x.suspicious).length}
-function dropItems(set){items=items.filter(x=>!set.has(String(x.path).toLowerCase()));[...chosen].forEach(id=>{if(!items.find(x=>x.id===id))chosen.delete(id)});render();refreshCounts()}
+function dropItems(set){items=items.filter(x=>!set.has(String(x.path).toLowerCase()));[...chosen].forEach(id=>{if(!items.find(x=>x.id===id))chosen.delete(id)});if(lastPickedId&&!items.some(x=>x.id===lastPickedId))lastPickedId='';render();refreshCounts()}
 let ctxTarget=null;
 function closeCtx(){let m=el('ctxMenu');if(m){m.classList.remove('open');m.innerHTML='';m.style.left='';m.style.top=''}}
 function openCtx(ev,tr){
@@ -731,7 +731,7 @@ function openCtx(ev,tr){
  let anyKeep=targets.some(x=>x.manualKeep),anyUnkept=targets.some(x=>!x.manualKeep);
  let cnt='<span class="ctx-count">'+paths.length+' 项</span>',suffix=multi?(' '+cnt):'';
  let m=el('ctxMenu');
- m.innerHTML='<div class="ctx-head">'+(multi?('已选 '+paths.length+' 项'):esc(item.displayName||item.name))+'</div>'
+ let sumSize=targets.reduce((a,x)=>a+(x.size||0),0); m.innerHTML='<div class="ctx-head">'+(multi?('已选 '+paths.length+' 项（'+fmt(sumSize)+'）'):esc(item.displayName||item.name))+'</div>'
   +'<button data-act="ai" title="'+(multi?('对勾选的 '+paths.length+' 个项目做 DeepSeek 分析（分析过的、你动过的会跳过）'):'对这个项目做 DeepSeek 分析（你标注过的会先问一句，确认后深挖子目录重做）')+'">AI 分析'+suffix+'</button>'
   +'<button data-act="note"'+(multi?' disabled title="多选时不可用：说明是按单个项目改的，只勾选一个再右键"':' title="改这一格：框里会载入「AI：…」那句，留着保存＝接受它并并入你的话；删掉＝不要那部分（双击那一格也能改，或用键盘按 Enter）"')+'>改这一格的说明</button>'
   +'<div class="ctx-sep"></div>'
@@ -1015,7 +1015,7 @@ function initTheme(){
  if(mq.addEventListener)mq.addEventListener('change',onChange);
  else if(mq.addListener)mq.addListener(onChange);
 }
-el('body').addEventListener('contextmenu',ev=>{let tr=ev.target.closest('tr[data-path]');if(!tr)return;ev.preventDefault();openCtx(ev,tr)});
+el('body').addEventListener('click',async ev=>{let bx=ev.target.closest('button.badge-x');if(bx){ev.stopPropagation();unkeepRows([bx.dataset.unkeep]);return}let op=ev.target.closest('.open-path');if(op){let d=await native().open_path(op.dataset.path);if(!d.ok)alert(d.error);return}let pk=ev.target.closest('input.pick');if(pk){handlePickClick(pk,ev);return}});el('body').addEventListener('dblclick',ev=>{let td=ev.target.closest('td.llm');if(td)editNote(td)});el('body').addEventListener('keydown',ev=>{if(ev.target&&ev.target.tagName==='TEXTAREA')return;if(ev.key==='Enter'||ev.key==='F2'){let td=ev.target.closest('td.llm');if(td){ev.preventDefault();editNote(td)}}});el('body').addEventListener('contextmenu',ev=>{let tr=ev.target.closest('tr[data-path]');if(!tr)return;ev.preventDefault();openCtx(ev,tr)});
 document.addEventListener('click',ev=>{if(!ev.target.closest('#ctxMenu'))closeCtx()});
 document.addEventListener('keydown',ev=>{if(ev.key!=='Escape')return;if(el('confirmModal').classList.contains('open'))return;closeCtx();el('settingsModal').classList.remove('open');el('moveModal').classList.remove('open');el('askModal').classList.remove('open')});
 window.addEventListener('blur',closeCtx);
